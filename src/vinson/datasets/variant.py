@@ -7,10 +7,47 @@ from .base import BaseSequenceDataset
 
 from vinson.datasets.utils import PhasedSource, UnphasedSource, TabixConnector
 from vinson.utils.helpers import apply_edits, detect_genotype_format
+import functools
 import logging
 
 
 logger = logging.getLogger(__name__)
+
+
+class MultiallelicConflict(Exception):
+    """
+    Raised when one individual has two different alt alleles at the same position, i.e. a
+    compound het (genotype 1/2) at a multiallelic site that was split into one row per allele
+    (stored as 0/1 + 1/0). Only raised when the dataset has skip_multiallelic = True.
+    """
+
+
+def _skip_multiallelic(getitem):
+    """
+    Decorator for dataset __getitem__ methods: if example i raises MultiallelicConflict,
+    load the next index instead (wrapping around), so the batch keeps its size and DDP ranks
+    stay in sync.
+
+    Only the outermost __getitem__ call retries. Inner super().__getitem__ calls pass straight
+    through, so subclasses that post-process the parent's result always use the same index.
+    """
+    @functools.wraps(getitem)
+    def wrapper(self, i):
+        if getattr(self, '_in_getitem', False):
+            return getitem(self, i)
+        self._in_getitem = True
+        try:
+            n = len(self)
+            for attempt in range(100):
+                j = (i + attempt) % n
+                try:
+                    return getitem(self, j)
+                except MultiallelicConflict as e:
+                    logger.warning(f"Skipping example {j} (multiallelic compound het): {e}")
+            raise RuntimeError(f"100 consecutive examples starting at {i} hit multiallelic conflicts")
+        finally:
+            self._in_getitem = False
+    return wrapper
 
 
 class InferenceVariantEmbedDataset(BaseSequenceDataset):
@@ -123,10 +160,44 @@ class InferenceVariantEmbedDataset(BaseSequenceDataset):
         else:
             ref_edits, alt_edits = self.source.get_edits(interval, indiv_id, anchor_variant)
 
+        # Split multiallelic sites can give one individual two different alt alleles at the same
+        # position (e.g. compound het G>A 0/1 + G>C 1/0, INDIV_0003 at chr17:50346056). Applying both
+        # to one haplotype makes the second edit fail the strict ref check, crashing the DataLoader
+        # (and hanging DDP). Checked 2026-11-05: all 163 such cases in the training genotypes are real
+        # compound hets (0/1 + 1/0), not duplicated records.
+        #   skip_multiallelic = True  (training): skip the example; @_skip_multiallelic loads the next one.
+        #   skip_multiallelic = False (inference): keep one edit per position, preferring the anchor.
+        if getattr(self, 'skip_multiallelic', False):
+            for edits in (ref_edits, alt_edits):
+                if len({(v.chrom, v.start) for v in edits}) != len(edits):
+                    raise MultiallelicConflict(f"indiv={indiv_id} interval={interval}")
+        ref_edits = self._dedupe_edits(ref_edits, anchor_variant)
+        alt_edits = self._dedupe_edits(alt_edits, anchor_variant)
+
         seq_ref = apply_edits(seq, interval=interval, edits=ref_edits, strict=self.strict_ref_check)
         seq_alt = apply_edits(seq, interval=interval, edits=alt_edits, strict=self.strict_ref_check)
         return seq_ref, seq_alt
 
+    @staticmethod
+    def _dedupe_edits(edits, anchor_variant):
+        """
+        Keep at most one edit per (chrom, start).
+
+        Split multiallelic records (e.g. G>A and G>C at the same site) can put two different alt
+        alleles for one individual into the same edit list. `apply_edits` applies them in order, so
+        the second edit sees the first edit's allele instead of the reference and raises
+        'ref mismatch'. If the anchor variant is at the position it is kept; otherwise the first
+        edit at that position wins. Edit order is otherwise preserved.
+        """
+        anchor_key = (anchor_variant.chrom, anchor_variant.start, anchor_variant.ref, anchor_variant.alt)
+        kept = {}
+        for v in edits:
+            pos = (v.chrom, v.start)
+            if pos not in kept or (v.chrom, v.start, v.ref, v.alt) == anchor_key:
+                kept[pos] = v
+        return list(kept.values())
+
+    @_skip_multiallelic
     def __getitem__(self, i):
         """
         Returns
@@ -187,6 +258,10 @@ class VariantEmbedDataset(InferenceVariantEmbedDataset):
     haplotype 1 vs. haplotype 2. We call it "ref" vs. "alt" because the
     variant effect is always measured against the reference genome allele.
     """
+    # Training: skip examples whose window contains a multiallelic compound het for this
+    # individual (see get_sample_sequence). Inference keeps every row and dedupes instead.
+    skip_multiallelic = True
+
     def __init__(
         self,
         data: VariantVinsonData,
@@ -220,6 +295,7 @@ class VariantEmbedDataset(InferenceVariantEmbedDataset):
 
         assert not data.is_inference, f'Sequence dataset requires targets to be present in VariantVinsonData data.is_inference={data.is_inference}. Use infererence dataset instead.'
 
+    @_skip_multiallelic
     def __getitem__(self, i):
         """
         Retrieve a single variant sample, including reference and alternate sequences,
@@ -322,6 +398,7 @@ class VariantEmbedDensityDataset(VariantEmbedDataset):
         self.clip_density = clip_density
         self.min_bg = min_bg
 
+    @_skip_multiallelic
     def __getitem__(self, i):
         result = super().__getitem__(i)
         d = self._slice_data(i)

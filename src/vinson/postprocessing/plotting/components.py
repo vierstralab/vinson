@@ -284,7 +284,8 @@ class DensityPlotComponent(PlotComponent):
             if i == 0:
                 ax.annotate(xy=((interval.end+interval.start)//2, max_dens_value), ha='center', text=f"{ref_allele}/{alt_allele}", xytext=(0, 25), textcoords="offset points", arrowprops=dict(arrowstyle="->"))
 
-            ax.set_yticks([])
+            ax.yaxis.set_major_locator(plt.MaxNLocator(nbins=2, prune='lower'))
+            ax.tick_params('y', length=2, width=0.7, labelsize=7)
             ax.spines['left'].set_linewidth(0.75)
             ax.spines['bottom'].set_linewidth(0.75)
             pos = ax.get_position()

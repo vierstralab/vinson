@@ -294,6 +294,8 @@ class VariantEmbedDensityModel(SequenceEmbedModel):
 
         # total loss
         loss = self.loss_weight_density * loss_density + loss_lfc
+        self.log("loss_density", loss_density.mean(), on_epoch=True, sync_dist=True)
+        self.log("loss_lfc", loss_lfc.mean(), on_epoch=True, sync_dist=True)
         loss = loss.mean()
 
         return (

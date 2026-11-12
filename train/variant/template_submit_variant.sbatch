@@ -26,7 +26,6 @@ srun python {script_dir}/variant/train_variant.py \
     --seed 42 \
     {genotype_file} \
     {checkpoint} \
-    {epochs} \
     {anndata} \
     {fasta} \
     {config} \

@@ -234,24 +234,36 @@ class VariantDataPreprocessor(LoggerMixin):
     
         for group_id, df in metadata.groupby("group_name"):
     
-            bw_files = df["normalized_density_bw"].dropna()
+            bw_files = df["normalized_density_bw"]
+            #give specific error if bws are missing
+            no_path = bw_files.isna()
+            exists = bw_files.dropna().map(lambda p: os.path.exists(str(p)))
+            missing = bw_files.dropna()[~exists]
+            if no_path.any() or len(missing):
+                msg = [f"{variant_id} / {group_id}: density bigwigs unavailable"]
+                if no_path.any():
+                    msg.append(f"  {int(no_path.sum())} tested sample(s) have no normalized_density_bw: "
+                               f"{list(df.index[no_path][:5])}")
+                if len(missing):
+                    msg.append(f"  {len(missing)} file(s) not found:")
+                    msg += [f"    {p}" for p in missing.astype(str).head(5)]
+                raise VariantDataError("\n".join(msg))
+            bw_files = bw_files.dropna()
     
             if len(bw_files) == 0:
                 continue
     
-            signals = []
-    
-            for bw in bw_files:
-                bw_extractor = bigwig_extractor(bw)
-                signals.append(bw_extractor[interval])
+            signals = np.array([bigwig_extractor(bw)[interval] for bw in bw_files], dtype=float)
 
-            weights = tested_df.loc[df.index, "inverse_mse"].to_numpy()
-            
-            dens[group_id] = np.average(
-                np.array(signals),
-                axis=0,
-                weights=weights
-            )
+            all_nan = np.isnan(signals).all(axis=1)
+            if all_nan.any():
+                print(f"{variant_id} / {group_id}: {int(all_nan.sum())} bigwig(s) have no signal in "
+                      f"{interval} (treated as 0): {list(bw_files[all_nan].index[:5])}")
+            signals = np.nan_to_num(signals, nan=0.0)   # no coverage = 0 density
+
+            weights = tested_df.loc[bw_files.index, "inverse_mse"].fillna(0).to_numpy()
+            dens[group_id] = (np.average(signals, axis=0, weights=weights)
+                              if weights.sum() > 0 else signals.mean(axis=0))
     
         return dens, interval
     def get_variant_sequences(

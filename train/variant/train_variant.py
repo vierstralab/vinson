@@ -27,7 +27,6 @@ def main(args):
     run_name = args.run_name.strip() or "vinson"
     outdir = os.path.join(args.outdir, run_name)
     os.makedirs(outdir, exist_ok=True)
-    epochs=args.epochs
 
     prev_run_config = os.path.join(outdir, "run_config.yaml")
     if os.path.exists(prev_run_config) and args.config is None:
@@ -44,6 +43,10 @@ def main(args):
         default_config_path,
         overwrite_config_path=args.config,
     )
+
+    # Number of epochs comes from the YAML (hparams.epochs); defaults to 5 if not set
+    epochs = config.get("hparams", {}).get("epochs") or 5
+    print(f"Training for {epochs} epochs")
 
     config["command"] = " ".join(["python"] + sys.argv)
     config_path = os.path.join(outdir, "run_config.yaml")
@@ -217,12 +220,6 @@ if __name__ == "__main__":
         "--debug",
         action="store_true",
         help="Enable debug mode with limited training steps per epoch.",
-    )
-    parser.add_argument(
-        "--epochs",
-        type=int,
-        default=5,
-        help="Number of worker processes for data loading.",
     )
 
     args = parser.parse_args()
