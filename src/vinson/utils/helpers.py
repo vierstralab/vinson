@@ -48,6 +48,9 @@ def apply_edits(seq, interval: GenomicInterval, edits: List[VariantInterval], st
     seq = str(seq)
     assert len(seq) == len(interval), "Sequence length doesn't match length of the interval"
     for v in edits:
+        # TODO: incorporate non-SNVs (indels/MNVs)
+        if not v.is_snv:
+            raise NotImplementedError(f"Only SNV edits are supported, got {v.to_str()}")
         rel = v.start - interval.start
         if rel <= 0 or rel >= len(seq):
             continue

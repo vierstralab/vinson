@@ -73,7 +73,10 @@ class InferenceVariantEmbedDataset(BaseSequenceDataset):
         shift = data_dict.get('shift')
         shift = int(shift) if shift is not None else None
 
-        anchor_variant = VariantInterval(chrom, pos - 1, pos, ref, alt)
+        anchor_variant = VariantInterval(chrom, pos - 1, pos - 1 + len(ref), ref, alt)
+        # TODO: incorporate non-SNVs (indels/MNVs)
+        if not anchor_variant.is_snv:
+            raise NotImplementedError(f"Only SNVs are supported, got {anchor_variant.to_str()}")
         interval, shift = self._get_window(chrom, pos - 1, shift=shift)
         return interval, anchor_variant, shift
 
