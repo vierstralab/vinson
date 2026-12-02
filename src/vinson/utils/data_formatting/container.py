@@ -254,6 +254,16 @@ class VariantVinsonData(VinsonData):
     schema: ModelDataSchema = VARIANT
 
     @classmethod
+    def from_raw(cls, raw_data: dict, embeddings_df: pd.DataFrame=None, *, is_inference=False):
+        """
+        Same as `VinsonData.from_raw`; variants can be given either by 1-based `pos` or by
+        0-based BED-style `start`/`end` (`pos = start + 1`).
+        """
+        if 'pos' not in raw_data and 'start' in raw_data:
+            raw_data = {**raw_data, 'pos': np.asarray(raw_data['start']) + 1}
+        return super().from_raw(raw_data, embeddings_df, is_inference=is_inference)
+
+    @classmethod
     def inference_from_variant(
         cls,
         variant_df: pd.DataFrame,

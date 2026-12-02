@@ -17,10 +17,13 @@ def load_h5_as_df(h5_file):
         data = {}
 
         for key in f.keys():
-            arr = f[key][()]
+            ds = f[key]
 
-            if hasattr(arr, "dtype") and arr.dtype.kind == "S":
-                arr = arr.astype(str)
+            # decodes both fixed-length and variable-length (VinsonData.write_h5) strings
+            if h5py.check_string_dtype(ds.dtype) is not None:
+                arr = ds.asstr()[()]
+            else:
+                arr = ds[()]
 
             data[key] = arr
 
@@ -59,7 +62,10 @@ def aggregate_effect_size(x, column):
 
 df = load_h5_as_df(h5_file)
 
-preds = np.load(pred_file).reshape(-1)
+preds = np.load(pred_file)
+if preds.ndim == 2:
+    # VariantEmbedDensityModel: density column(s) followed by the logit; aggregate the logit only
+    preds = preds[:, -1]
 
 if len(df) != len(preds):
     raise ValueError(

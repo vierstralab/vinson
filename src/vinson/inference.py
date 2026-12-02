@@ -159,3 +159,58 @@ def score_variants_with_dhs_model(
 
     ref_scores, alt_scores = np.concatenate(lst_ref), np.concatenate(lst_alt)
     return ref_scores, alt_scores
+
+
+def score_variants_with_variant_model(
+        dataloader,
+        model,
+        device='cpu',
+        dtype=torch.float16
+    ):
+    """
+    Run a variant model over every batch of a dataloader built from `InferenceVariantEmbedDataset`,
+    scoring the ref and alt allele sequences of every variant jointly.
+
+    Parameters
+    ----------
+    dataloader : torch.utils.data.DataLoader
+        Yields batches with 'ohe_seq_ref', 'ohe_seq_alt' (one-hot ref/alt sequences) and 'embed'
+        (cell-type embedding).
+    model : torch.nn.Module
+        Variant model called as `model(ohe_seq_ref, ohe_seq_alt, embed)`. `VariantEmbedModel` returns
+        the allelic imbalance logit; `VariantEmbedDensityModel` returns a tuple of outputs
+        (density prediction(s) followed by the allelic imbalance logit).
+    device : str, default 'cpu'
+        Device to move the model and batches to for inference.
+    dtype : torch.dtype, default=torch.float16
+        Data type used for model inference when scoring variants.
+
+    Returns
+    -------
+    np.ndarray or tuple[np.ndarray, ...]
+        One array per model output, in the order the model returns them, each concatenated across
+        batches in dataloader order. A single array if the model has a single output.
+    """
+    model = model.to(device).eval()
+
+    lst_outputs = None
+    with torch.no_grad():
+        with torch.autocast(device_type=device, dtype=dtype):
+            for batch in tqdm(dataloader):
+                ref = batch['ohe_seq_ref'].to(device)
+                alt = batch['ohe_seq_alt'].to(device)
+                embeds = batch['embed'].to(device)
+
+                preds = model(ref, alt, embeds)
+                if isinstance(preds, torch.Tensor):
+                    preds = (preds,)
+
+                if lst_outputs is None:
+                    lst_outputs = [[] for _ in preds]
+                for lst, pred in zip(lst_outputs, preds):
+                    lst.append(pred.squeeze(-1).float().cpu().numpy())
+
+    scores = tuple(np.concatenate(lst) for lst in lst_outputs)
+    if len(scores) == 1:
+        return scores[0]
+    return scores
