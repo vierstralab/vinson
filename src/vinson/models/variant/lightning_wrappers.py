@@ -209,6 +209,7 @@ class VariantEmbedDensityModel(SequenceEmbedModel):
             optimizer_kwargs,
             lr_scheduler_kwargs,
             init_weights,
+            save_hyperparameters=False,
             regression=True,
         )
 
@@ -225,6 +226,8 @@ class VariantEmbedDensityModel(SequenceEmbedModel):
         self.criterion_lfc = BinomialMixtureNLLLoss(relative=True, reduction="none")
 
         self.loss_weight_density = loss_weight_density
+
+        self.save_hyperparameters(ignore=["trunk_model", "head_model_density", "head_model_lfc"])
 
     def freeze_trunk(self):
         for param in self.trunk_model.parameters():
