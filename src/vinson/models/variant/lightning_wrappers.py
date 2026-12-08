@@ -244,6 +244,24 @@ class VariantEmbedDensityModel(SequenceEmbedModel):
     def forward_final_lfc(self, x):
         x = self.final_lfc(x)
         return x
+    def train(self, mode=True):
+        super().train(mode)
+        if mode:
+            # keep JUN29's BatchNorm running stats in the pretrained parts;
+            # weights still train, and the new LFC head's BatchNorm trains normally
+            for part in (self.trunk_model, self.head_model_density):
+                for m in part.modules():
+                    if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
+                        m.eval()
+        return self
+    def _freeze_pretrained_bn(self):
+        for part in (self.trunk_model, self.head_model_density):
+            for m in part.modules():
+                if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
+                    m.eval()
+    
+    def on_train_batch_start(self, batch, batch_idx):
+        self._freeze_pretrained_bn()
 
     def forward(self, seq_ref, seq_alt, embed):
 

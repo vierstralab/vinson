@@ -6,8 +6,13 @@ import mergedeep
 import torch
 from vinson.utils.helpers import read_yaml_config
 
-from vinson.models.sequence.lightning_wrappers import AbstractSequenceModel
-from vinson.models.sequence.lightning_wrappers import SequenceEmbedModel, SequenceOnlyModel
+from vinson.models.sequence.lightning_wrappers import (
+    AbstractSequenceModel,
+    SequenceEmbedModel,
+    SequenceOnlyModel,
+    SequenceEmbedProfileModel
+)
+
 from vinson.models.sequence.basset import BassetTrunk, BassetTrunkEmbed
 from vinson.models.sequence.legnet import LegNetTrunk, LegNetTrunkEmbed
 
@@ -17,11 +22,8 @@ from vinson.models.cell_classifier import CellClassifierModel
 
 from vinson.models.shared import MLPBlock
 
-
-from vinson.datamodules.sequence import SeqEmbedDataModule
+from vinson.datamodules.sequence import SeqEmbedDataModule, SeqEmbedProfileDataModule
 from vinson.datamodules.variant import SeqEmbedVariantDataModule, SeqEmbedVariantDensityDataModule
-
-
 
 
 MODEL_FACTORY_REGISTRY = {
@@ -35,6 +37,8 @@ MODEL_FACTORY_REGISTRY = {
     "legnet_variant_embed": LegNetTrunkEmbed,
     "legnet_variant_density_embed": LegNetTrunkEmbed,
 
+    "legnet_profile_embed": LegNetTrunkEmbed,
+    "legnet_variant_density_embed": LegNetTrunkEmbed,
 }
 
 
@@ -44,6 +48,8 @@ LIGHTNING_MODEL_REGISTRY = {
 
     "basset_embed": SequenceEmbedModel,
     "legnet_embed": SequenceEmbedModel,
+
+    "legnet_profile_embed": SequenceEmbedProfileModel,
 
     "basset_variant_embed": VariantEmbedModel,
     "legnet_variant_embed": VariantEmbedModel,
@@ -114,7 +120,7 @@ def _sequence_model_from_config(config):
     model_type = config["model_type"]
     BaseModelCls = MODEL_FACTORY_REGISTRY[model_type]
 
-    if model_type in ("basset_embed", "legnet_embed", "basset_variant_embed", "legnet_variant_embed",'legnet_variant_density_embed'):
+    if model_type in ("basset_embed", "legnet_embed", "basset_variant_embed", "legnet_variant_embed",'legnet_variant_density_embed', 'legnet_profile_embed'):
         cell_embed_config = config['model_arch']['cell_embed']
 
         n_independent_embeds = config['model_arch'].get('n_independent_embeds', 1)
@@ -349,6 +355,18 @@ def datamodule_from_config(
         return SeqEmbedVariantDataModule(
             anndata_file=anndata_file,
             fasta_file=fasta_file,
+            genotype_file=genotype_file,
+            train_dataset_kwargs=train_dataset_kwargs,
+            valid_dataset_kwargs=valid_dataset_kwargs,
+            **dataloader_kwargs,
+        )
+    elif config["model_type"] == "legnet_profile_embed":
+        return SeqEmbedProfileDataModule(
+            anndata_file=anndata_file,
+            fasta_file=fasta_file,
+            dm_mu_params_file=config["dm_mu_params_file"],
+            dm_r_params_file=config["dm_r_params_file"],
+            fp_figwig_file=config['fp_figwig_file'],
             genotype_file=genotype_file,
             train_dataset_kwargs=train_dataset_kwargs,
             valid_dataset_kwargs=valid_dataset_kwargs,

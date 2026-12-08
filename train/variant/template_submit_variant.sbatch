@@ -2,7 +2,7 @@
 #SBATCH --job-name={run_name}
 #SBATCH --partition={partition}
 #SBATCH --nodes={nodes}
-#SBATCH --gres=gpu:{gpus_per_node}
+#SBATCH --gres=gpu:{gres}
 #SBATCH --ntasks-per-node={gpus_per_node}
 #SBATCH --cpus-per-task={cpus_per_task}
 #SBATCH --mem={mem}

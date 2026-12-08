@@ -1,7 +1,8 @@
 import numpy as np
+import pandas as pd
 
 from genome_tools import GenomicInterval
-
+from genome_tools.data.extractors import FigwigExtractor
 
 from vinson.utils.data_formatting import VinsonData
 from vinson.utils.helpers import apply_edits
@@ -120,8 +121,8 @@ class InferenceSequenceEmbedDataset(InferenceSequenceOnlyDataset):
     `reverse_complement`/`jitter` constructor args — inference examples are deterministic, with
     `shift`/`revcomp` already fixed per-row in `data`.
     """
-    def __init__(self, data: VinsonData, fasta_file, genotype_file = None, seqlen=1344, **kwargs):
-        super().__init__(data, fasta_file, genotype_file, seqlen=seqlen, **kwargs)
+    def __init__(self, data: VinsonData, fasta_file, genotype_file = None, fasta_in_memory: bool = False, seqlen=1344, **kwargs):
+        super().__init__(data, fasta_file, genotype_file, fasta_in_memory=fasta_in_memory, seqlen=seqlen, **kwargs)
 
     def __getitem__(self, i):
         """
@@ -148,6 +149,8 @@ class SequenceOnlyDataset(InferenceSequenceOnlyDataset):
         Path to reference genome FASTA file.
     genotype_file : str, optional
         Path to genotype file in tabix format. If provided, requires 'indiv_id' in data.
+    fasta_in_memory : bool, default False
+        If True, use `InMemoryFastaExtractor` instead of `FastaExtractor`.
     negatives_weight : float, default 1.0
         Weight applied to negative class examples.
     clip_density : float, default 20
@@ -166,6 +169,7 @@ class SequenceOnlyDataset(InferenceSequenceOnlyDataset):
         data: VinsonData,
         fasta_file: str,
         genotype_file: str = None,
+        fasta_in_memory: bool = False,
         negatives_weight: float = 1.0,
         clip_density=20,
         min_bg=0.1,
@@ -178,6 +182,7 @@ class SequenceOnlyDataset(InferenceSequenceOnlyDataset):
             data=data,
             fasta_file=fasta_file,
             genotype_file=genotype_file,
+            fasta_in_memory=fasta_in_memory,
             reverse_complement=reverse_complement,
             jitter=jitter,
             noise=noise,
@@ -292,3 +297,45 @@ class SequenceEmbedDataset(SequenceOnlyDataset):
         data = super().__getitem__(i)
         data['embed'], _ = self.get_embedding_vec(data['sample_id'])
         return data
+    
+
+class SequenceEmbedProfileDataset(SequenceEmbedDataset):
+    """
+    Dataset for sequence embeddings with profile information.
+    """
+    def __init__(self, data: VinsonData, fasta_file, dm_mu_params: pd.DataFrame, dm_r_params: pd.DataFrame, fp_figwig_file: str, **kwargs):
+        """
+        `fp_figwig_file` is a figwig file with per-base footprint tracks
+        '<sample_id>.obs' and '<sample_id>.exp' for every sample.
+        """
+        super().__init__(data, fasta_file, **kwargs)
+        self.mu_params = dm_mu_params
+        self.r_params = dm_r_params
+        self.fp_figwig_file = fp_figwig_file
+        self.fp_extr = None
+
+    def __getitem__(self, i):
+        data = super().__getitem__(i)
+        sample_id = data['sample_id']
+        data["mu_params"] = self.mu_params.loc[sample_id].values.astype(np.float32)
+        data["r_params"] = self.r_params.loc[sample_id].values.astype(np.float32)
+
+        interval = GenomicInterval(
+            data['chrom'],
+            data['summit'] + data['shift'],
+            data['summit'] + data['shift'] + 1
+        ).widen(75)
+
+        data['obs'], data['exp'] = self.extract_obs_exp_data(sample_id, interval)
+
+        if data['revcomp']:
+            data['obs'], data['exp'] = data['obs'][::-1].copy(), data['exp'][::-1].copy()
+
+        return data
+
+    def extract_obs_exp_data(self, sample_id, interval):
+        if self.fp_extr is None:
+            self.fp_extr = FigwigExtractor(self.fp_figwig_file)
+
+        obs, exp = self.fp_extr.read(interval, tracks=[f"{sample_id}.obs", f"{sample_id}.exp"])
+        return obs, exp

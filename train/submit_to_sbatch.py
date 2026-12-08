@@ -26,7 +26,9 @@ if __name__ == "__main__":
         help="Which model to run: dhs or variant."
     )
     parser.add_argument("--run_name", type=str, default=None, help="Run name, if not provided, a unique name will be generated")
-    parser.add_argument("--gpus_per_node", type=int, default=8)
+    parser.add_argument("--gpus_per_node", type=int, default=2)
+    parser.add_argument("--gpu_type", type=str, default=None,
+                    help="GPU type to request, e.g. t4 or a100. Any node with free GPUs of this type is used.")
     parser.add_argument("--cpus_per_gpu", type=int, default=4, help='Number of CPU cores per GPU. One cpu per gpu will be reserved for training, the rest for the data loading.')
     parser.add_argument("--mem", type=str, default='0', help='Memory per node')
     parser.add_argument("--nodelist", type=str, default=None, help='Names of nodes to use. Formatted according to sbatch --nodelist option.')
@@ -43,11 +45,12 @@ if __name__ == "__main__":
     )
     parser.add_argument('outdir', type=str, help='Path to output directory')
     parser.add_argument(
-        '--preset', choices=('hpcg05-a100', 'hpcg04-heavy', 'hpcg01'), 
+        '--preset', choices=('hpcg05-a100', 'hpcy-t4'), 
         default=None, 
         help='Preset sbatch parameters for different hpcg-test nodes. Overrides nodelist, gpus_per_node and cpus_per_gpu if set.'
     )
     parser.add_argument("--debug", action="store_true", help="Enable debug mode.")
+    parser.add_argument("--time", type=str, default="36:00:00", help="Wall-time limit, e.g. 4:00:00")
 
     args = parser.parse_args()
     if args.model_type == "dhs":
@@ -59,10 +62,11 @@ if __name__ == "__main__":
         partition="hpcg-test",
         nodes=1,
         gpus_per_node=args.gpus_per_node,
+        gres=(f"{args.gpu_type}:{args.gpus_per_node}" if args.gpu_type else f"{args.gpus_per_node}"),
         cpus_per_task=args.cpus_per_gpu,
         nodelist=args.nodelist,
         mem=args.mem,
-        time="36:00:00",
+        time=args.time,
         env_path=args.env_path,
         anndata=args.anndata,
         fasta=args.fasta,
@@ -79,18 +83,19 @@ if __name__ == "__main__":
         script_dir=SCRIPT_DIR.as_posix()
     )
 
-    # Apply preset if provided
-    if args.preset is not None:
-        cfg['nodelist'] = args.preset
-        if args.preset == 'hpcg05-a100':
-            cfg['gpus_per_node'] = 8
-            cfg['cpus_per_task'] = 12
-        elif args.preset == 'hpcg04-heavy':
-            cfg['gpus_per_node'] = 8
-            cfg['cpus_per_task'] = 4
-        elif args.preset == 'hpcg01':
-            cfg['gpus_per_node'] = 4
-            cfg['cpus_per_task'] = 4
+    # Apply preset if provided, removed old nodes
+
+    gpu_type = args.gpu_type
+    if args.preset == 'hpcg05-a100':
+        cfg['nodelist'] = 'hpcg05-a100'
+        cfg['gpus_per_node'] = 8
+        cfg['cpus_per_task'] = 12
+    elif args.preset == 'hpcy-t4':
+        cfg['nodelist'] = None          # any free hpcy node
+        cfg['gpus_per_node'] = 2
+        cfg['cpus_per_task'] = 8
+        gpu_type = 't4'
+    cfg["gres"] = f"{gpu_type}:{cfg['gpus_per_node']}" if gpu_type else f"{cfg['gpus_per_node']}"
 
     # Generate run name
     if args.run_name is None:

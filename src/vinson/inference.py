@@ -4,47 +4,78 @@ import numpy as np
 import torch
 from torch.utils.data import  DataLoader
 
-from genome_tools.data.extractors import FastaExtractor
-from vinson.utils.sequence_utils import one_hot_encode
+import pandas as pd
+
+from vinson.datasets.sequence import InferenceSequenceEmbedDataset
+from vinson.utils.data_formatting import VinsonData
 
 
-def assemble_batch(sample_id, interval, embeddings, fasta):
+def assemble_batch(sample_id, interval, embeddings, fasta, genotype_file=None, step=None, seqlen=1344):
     """
-    Assemble batch from sample_id, interval and embedding
-    
+    Assemble a single batch of model inputs for one sample.
+
     Parameters
     -------------
     sample_id: str
         Sample id, for example AGXXXXX
-    interval: GenomicInterval 
+    interval: GenomicInterval
         The target genomic window.
     embeddings: pandas.DataFrame
         DataFrame with embeddings, index must be sample_id
     fasta: str
-        Path to fasta file with genome 
+        Path to fasta file with genome
+    genotype_file: str, optional
+        VCF to inject the sample's genotypes into the sequence.
+    step: int, optional
+        If None, one model input centered on the interval center.
+        Otherwise, model inputs centered every `step` bp from `interval.start` to `interval.end`
+        (e.g. to predict a signal track across the interval).
+    seqlen: int, default 1344
+        Length of each model input.
+
+    Returns
+    -------
+    dict
+        Batch with 'ohe_seq', 'embed', 'chrom', 'summit', 'sample_id', 'shift', 'revcomp'.
     """
+    if step is None:
+        summits = np.array([interval.center.start])
+    else:
+        summits = np.arange(interval.start, interval.end + step, step)
 
-    with FastaExtractor(fasta) as ext:
-        seq = ext[interval]
-    dl = DataLoader(
-        [
-            {
-                'ohe_seq': one_hot_encode(seq.upper(), dtype=np.float32),
-                'sample_id': sample_id,
-                'summit': interval.center.start,
-                'chrom': interval.chrom,
-                'embed': embeddings.loc[sample_id].values.astype(np.float32)
-            }
-        ]
+    data = VinsonData.inference_from_bed(
+        pd.DataFrame({
+            'chrom': interval.chrom,
+            'start': summits,
+            'end': summits + 1,
+            'summit': summits,
+        }),
+        sample_ids=[sample_id],
+        embeddings_df=embeddings.loc[[sample_id], :],
     )
+    return assemble_batch_from_data(data, fasta, genotype_file=genotype_file, seqlen=seqlen)
 
+
+def assemble_batch_from_data(data: VinsonData, fasta, genotype_file=None, seqlen=1344):
+    """
+    Assemble all examples of an inference `VinsonData` (e.g. from `VinsonData.inference_from_bed`)
+    into a single batch.
+    """
+    dataset = InferenceSequenceEmbedDataset(
+        data=data,
+        fasta_file=fasta,
+        genotype_file=genotype_file,
+        seqlen=seqlen,
+    )
+    dl = DataLoader(dataset, batch_size=len(dataset), shuffle=False)
     return next(iter(dl))
 
 
 def score_bed_with_dhs_model(
         dataloader,
         model,
-        device='cpu'
+        device='cpu', 
+        dtype=torch.float16
     ):
     """
     Run a DHS model (or its trunk, to extract embeddings) over every batch of a dataloader built from
@@ -59,6 +90,8 @@ def score_bed_with_dhs_model(
         called as `model(ohe_seq, embed)`.
     device : str, default 'cpu'
         Device to move the model and batches to for inference.
+    dtype : torch.dtype, default=torch.float16
+        Data type used for model inference when scoring intervals.
 
     Returns
     -------
@@ -69,13 +102,14 @@ def score_bed_with_dhs_model(
     model = model.to(device).eval()
 
     lst_preds = []
-    with torch.no_grad():    
-        for batch in tqdm(dataloader):
-            seq = batch['ohe_seq'].to(device)
-            embeds = batch['embed'].to(device)
+    with torch.no_grad():
+        with torch.autocast(device_type=device, dtype=dtype):    
+            for batch in tqdm(dataloader):
+                seq = batch['ohe_seq'].to(device)
+                embeds = batch['embed'].to(device)
 
-            preds = model(seq, embeds)
-            lst_preds.append(preds.cpu().numpy())
+                preds = model(seq, embeds)
+                lst_preds.append(preds.cpu().numpy())
 
     predicted_scores = np.concatenate(lst_preds)
     return predicted_scores
@@ -84,7 +118,8 @@ def score_bed_with_dhs_model(
 def score_variants_with_dhs_model(
         dataloader,
         model,
-        device='cpu'
+        device='cpu',
+        dtype=torch.float16
     ):
     """
     Run a DHS model over every batch of a dataloader built from `InferenceVariantEmbedDataset`,
@@ -99,6 +134,8 @@ def score_variants_with_dhs_model(
         Model called as `model(ohe_seq, embed)` for each allele.
     device : str, default 'cpu'
         Device to move the model and batches to for inference.
+    dtype : torch.dtype, default=torch.float16
+            Data type used for model inference when scoring variants.
 
     Returns
     -------
@@ -108,16 +145,17 @@ def score_variants_with_dhs_model(
     lst_ref, lst_alt = [], []
     model = model.to(device).eval()
 
-    with torch.no_grad():    
-        for batch in tqdm(dataloader):
-            ref = batch['ohe_seq_ref'].to(device)
-            alt = batch['ohe_seq_alt'].to(device)
-            embeds = batch['embed'].to(device)
+    with torch.no_grad():
+        with torch.autocast(device_type=device, dtype=dtype):
+            for batch in tqdm(dataloader):
+                ref = batch['ohe_seq_ref'].to(device)
+                alt = batch['ohe_seq_alt'].to(device)
+                embeds = batch['embed'].to(device)
 
-            pred_ref = model(ref, embeds)
-            pred_alt = model(alt, embeds)
+                pred_ref = model(ref, embeds)
+                pred_alt = model(alt, embeds)
 
-            lst_ref.append(pred_ref.cpu().numpy()), lst_alt.append(pred_alt.cpu().numpy())
+                lst_ref.append(pred_ref.cpu().numpy()), lst_alt.append(pred_alt.cpu().numpy())
 
     ref_scores, alt_scores = np.concatenate(lst_ref), np.concatenate(lst_alt)
     return ref_scores, alt_scores
