@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-from typing import List, Union
+from typing import Union
 
 from vinson.utils.hparams import get_activations, get_hidden_dims, get_batchnorms
 
@@ -48,10 +48,10 @@ class MLPBlock(nn.Module):
     def __init__(
         self,
         n_inputs: int,
-        hidden_dims: Union[int, List[int]],
+        hidden_dims: Union[int, list[int]],
         dropout: float = 0.2,
-        batch_norm: Union[bool, List[bool]] = True,
-        activations: Union[List[str], str] = "silu",
+        batch_norm: Union[bool, list[bool]] = True,
+        activations: Union[list[str], str] = "silu",
         batch_norm_momentum: float = 0.1,
         order: str = "fc-drop-act-bn",
     ):
