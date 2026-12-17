@@ -12,9 +12,10 @@ from torchmetrics.regression import PearsonCorrCoef
 
 import math
 import torch
-
-from torch.nn import BCEWithLogitsLoss
 import torch.nn as nn
+from torch.nn.functional import mse_loss
+from torch.nn import BCEWithLogitsLoss
+
 from vinson.optim.loss import PoissonNLLLoss, NegativeBinomialLoss
 from vinson.utils.optim import configure_optimizer
 
@@ -303,6 +304,39 @@ class SequenceEmbedModel(SequenceOnlyModel):
         return super().validation_step(batch, batch_idx)
 
 
+class SequenceRNAEmbedModel(SequenceEmbedModel):
+    def __init__(self,
+                 trunk_model,
+                 head_model,
+                 encoder_model,
+                 freeze_decoder: bool = True,
+                 encoder_loss_weight: float = 1.0,
+                 **kwargs):
+        super().__init__(trunk_model=trunk_model, head_model=head_model, save_hyperparameters=False, **kwargs)
+
+        self.encoder_model = encoder_model
+        self.freeze_decoder = freeze_decoder
+        self.encoder_loss_weight = encoder_loss_weight
+
+    def step(self, batch: Dict[str, Any], batch_idx: int):
+        features = batch["features"]
+
+        embed = batch["embed"]
+        embed_hat = self.encoder_model(features)
+
+        # Rewrite the embed in the batch to the predicted embeddding with
+        # the encoder predictions rescaled to the observed
+        batch = {**batch, "embed": self.encoder_model.rescale(embed_hat)}
+
+        loss_density, *_ = super().step(batch, batch_idx)
+        loss_embed = mse_loss(
+            embed_hat, # the encoder outputs standardized values 
+            self.encoder_model.standardize(embed))
+
+        loss = loss_density + self.encoder_loss_weight * loss_embed
+
+        return loss
+    
 class SequenceEmbedProfileModel(SequenceEmbedModel):
     """Extension of sequence-by-embedding model to predict
     per-nucleotide cleavage deviations."""
