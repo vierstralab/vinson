@@ -57,12 +57,12 @@ class MLPBlock(nn.Module):
     ):
         super().__init__()
 
-        hidden_dims = get_hidden_dims(hidden_dims)
+        self.hidden_dims = get_hidden_dims(hidden_dims)
 
         self.order = order
-        n_layers = len(hidden_dims)
+        n_layers = len(self.hidden_dims)
 
-        dims = [n_inputs] + hidden_dims
+        dims = [n_inputs] + self.hidden_dims
 
         assert n_layers >= 1, "n_layers must be at least 1"
 
@@ -91,7 +91,7 @@ class MLPBlock(nn.Module):
 
         assert len(self.fcs) == len(self.batch_norms) == len(self.activations) == len(self.dropouts) == n_layers
 
-        self.output_dim = hidden_dims[-1]
+        self.output_dim = self.hidden_dims[-1]
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
@@ -119,14 +119,46 @@ class MLPBlock(nn.Module):
             }
             for layer in order:
                 x = order_map[layer](x)
-            # x = fc(x)
-            # x = drop(x)
-            # x = act(x)
-            # x = bn(x)
-
-            # x = fc(x)
-            # x = drop(x)
-            # x = bn(x)
-            # x = act(x)
-
+                
         return x
+
+class StochasticGate(nn.Module):
+    """
+    Apply learnable stochastic gates to input features. Used for feature selection.
+
+    The gate stores one learned mean value per feature. During training, it
+    adds multiplicative Gaussian-style noise to those means and clamps the
+    resulting gates to the interval [0, 1]. During evaluation, it applies the
+    deterministic clamped means directly.
+
+    Parameters
+    ----------
+    n : int
+        Number of input features and gate mean values.
+    sigma : float, optional
+        Scale of the stochastic noise added to the gate means during training.
+        Default is 0.5.
+
+    Attributes
+    ----------
+    mu : torch.nn.Parameter
+        Learnable gate mean values, initialized to 0.5.
+    sigma : float
+        Scale of training-time gate noise.
+    """
+
+    def __init__(self,
+                 n: int,
+                 sigma: float = 0.5):
+        super().__init__()
+        self.mu = nn.Parameter(torch.full((n,), 0.5))
+        self.sigma = sigma
+
+    def forward(self, x):
+        if self.training:
+            return x * (self.mu + self.sigma * torch.rand_like(x)).clamp(0, 1)
+        return x * self.mu.clamp(0, 1)
+
+    def penalty(self, lam):
+        return (lam * 0.5 * (1 + torch.erf(self.mu / (self.sigma * 2 ** 0.5)))).sum()
+    

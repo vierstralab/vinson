@@ -200,6 +200,8 @@ class SequenceOnlyModel(AbstractSequenceModel):
     def step(
         self, batch: Dict[str, Any], batch_idx: int
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """TODO: turn off weighting for validation pass?"""
+        
         (y_hat, y), weight, y_density = self._run_step(batch)
 
         loss = self.criterion(y_hat, y)
